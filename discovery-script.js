@@ -17,9 +17,21 @@
 // WHAT THIS DOES:
 // - Reads your enrolled subject codes and class types (lectures, tutorials, etc.)
 // - Tests API calls to verify the timetable data format
-// - Does NOT collect your name, student number, or any identifying information
+// - In the records it copies, replaces any field named student_code, attendanceStudent, first_name,
+//   last_name, email_address or preferred_name with "(redacted)". Those are the field names Smoov
+//   has seen Allocate+ use for your student number, name and email. Fields with other names are kept.
+// - The report includes:
+//   - the timetable site's address and the page title and address (without anything after a ?)
+//   - your browser type and platform, for debugging compatibility issues
+//   - the teaching periods listed
+//   - your enrolled subjects: codes, names, teaching period, campus and class types
+//   - the full record for your first subject and the sections list for that subject
+//   - one sample class for each of up to 4 subjects
+//   - the names of the data fields, and how many enrolment entries there are
+//   - whether the page address has a session token, and the time you ran it
+//   Records are copied with those fields redacted. Read the report before you paste it, and
+//   delete anything you don't want to send.
 // - Does NOT copy your login session token (it only notes whether the page has one)
-// - Collects your browser type and platform for debugging compatibility issues
 // - The script itself sends nothing to Smoov or any other site. The report only reaches Smoov
 //   if you paste it into the form at getsmoov.app/contribute
 //

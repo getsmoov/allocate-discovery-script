@@ -1,5 +1,5 @@
 // ============================================================================
-// Smoov: Allocate+ Discovery Script
+// Smoov: timetable discovery script
 // ============================================================================
 //
 // INSTRUCTIONS:
@@ -14,266 +14,313 @@
 // 6. A pop-up confirms it worked and copies the report to your clipboard
 // 7. Paste (Ctrl+V / Cmd+V) into the form at getsmoov.app/contribute
 //
-// WHAT THIS DOES:
-// - Reads your enrolled subject codes and class types (lectures, tutorials, etc.)
-// - Tests API calls to verify the timetable data format
-// - In the records it copies, replaces any field named student_code, attendanceStudent, first_name,
-//   last_name, email_address or preferred_name with "(redacted)". Those are the field names Smoov
-//   has seen Allocate+ use for your student number, name and email. Fields with other names are kept.
-// - The report includes:
-//   - the timetable site's address and the page title and address (without anything after a ?)
-//   - your browser type and platform, for debugging compatibility issues
-//   - the teaching periods listed
-//   - your enrolled subjects: codes, names, teaching period, campus and class types
-//   - the full record for your first subject and the sections list for that subject
-//   - one sample class for each of up to 4 subjects
-//   - the names of the data fields, and how many enrolment entries there are
-//   - whether the page address has a session token, and the time you ran it
-//   Records are copied with those fields redacted. Read the report before you paste it, and
-//   delete anything you don't want to send.
-// - Does NOT copy your login session token (it only notes whether the page has one)
+// WHAT THE REPORT CONTAINS:
+// - which kind of timetable system the page looks like, and the site's address, if it belongs to a
+//   uni Smoov knows
+// - the page's address and the addresses it has loaded, with ids replaced, such as
+//   /odd/rest/student/(id)/alerts?ss. Whatever comes after an = is left out
+// - the names of the data fields on the page, in your first subject, in one teaching period, in
+//   one entry of your enrolment by semester, in sample classes and in the sections list, with the
+//   kind of value each one holds ("text", "number", "time"), never the value itself
+// - teaching period names and class types, such as "Autumn 2027" or "Tutorial"
+// - how your uni builds its codes. Your subject code becomes a pattern: 12345 is sent as 99999.
+//   Common codes such as AUT, S1 or Tut1 are kept, and any other code becomes a pattern too
+// - how many subjects you have, how many of each class type and how many classes are in each sample
+// - whether the page's address has a session token (yes or no)
+// - for a request that failed, what kind of failure it was
+//
+// WHAT IT LEAVES OUT:
+// - The only words it copies are on the lists below. Any other word becomes "(other)", "(id)" or a
+//   pattern of As and 9s, or is skipped. Numbers longer than two digits are hidden the same way, apart
+//   from years and the counts above. So your student number, email, session token and subject codes
+//   are left out, even on a page Smoov has never seen. Your name, your username and your subject
+//   names are left out too, unless every word in them is also a timetable word, like Day or Summer.
+//
+// WHAT IT ASKS FOR:
+// - On older Allocate+ pages it asks your uni's own timetable site for the classes of one class
+//   type in up to 4 of your subjects, and for the sections list of your first subject. It uses your
+//   student number, subject codes and session token to build those addresses, as the page does.
 // - The script itself sends nothing to Smoov or any other site. The report only reaches Smoov
-//   if you paste it into the form at getsmoov.app/contribute
+//   if you paste it into the form at getsmoov.app/contribute. You can read it first.
 //
 // ============================================================================
 
 (async function(){
   // The console's copy() only exists while the script starts, so keep hold of it now
   var cp = typeof copy === 'function' ? copy : null;
-  try {
-    if (typeof data === 'undefined' || !data.student) {
-      alert('This does not appear to be an Allocate+ page. Make sure you are on your timetable page and try again.');
-      return;
+
+  // THE LISTS. Only these words are ever copied from the page.
+  var words = function(list) { return new Set(list.split(' ')); };
+  var FIELDS = words('absent academic act active activities activity address adjust alerts all allocate allocated allocation allocations allow allowed attendance auto availability available block blocked bookings building bundle callista campus capacity career class classes clash clashes clashing closed cluster code codes colour combo config constrained count course courses credit current data date dates day days default delivery department description detail details disabled display duration email enabled end enrolled enrollment enrollments enrolment enrolments error exam exams faculty first for free full given group groups has hidden hours id ids in index info is key keys label last level limit links list location locations locked message messages minutes mode modified multipart name notes number of offering offerings on online open optional options order ordinal part parts pattern period periods phone places preference preferences preferred prefs priority program read recorded ref room rooms seats section sections selectable selected sem semester semesters session settings show single size sort staff staffs start state status student students subject subjects sync surname teaching term text time times timetable timezone title total type types unit units unlocked url user username version visible wait waitlist week weeks workflow workflows year years zone');
+  var ROUTES = words('absent academic act active activities activity address adjust alerts all allocate allocated allocation allocations allow allowed attendance auto availability available block blocked bookings building bundle callista campus capacity career class classes clash clashes clashing closed cluster code codes colour combo config constrained count course courses credit current data date dates day days default delivery department description detail details disabled display duration email enabled end enrolled enrollment enrollments enrolment enrolments error exam exams faculty first for free full given group groups has hidden hours id ids in index info is key keys label last level limit links list location locations locked message messages minutes mode modified multipart name notes number of offering offerings on online open optional options order ordinal part parts pattern period periods phone places preference preferences preferred prefs priority program read recorded ref room rooms seats section sections selectable selected sem semester semesters session settings show single size sort staff staffs start state status student students subject subjects sync surname teaching term text time times timetable timezone title total type types unit units unlocked url user username version visible wait waitlist week weeks workflow workflows year years zone allocateplus aplus api app apps aspx auth calendar celcat css dashboard employee estudent even files home htm html js json jsp login logout main mytimetable odd php planner portal psc psp public publish query registration rest scheduler search service services sm ss sso sws syllabus timetables timetabling view web');
+  var TEXTS = words('activity and applied assessment autumn block bootcamp campus catchup class clinical clone compulsory computer computing consultation december delivery demonstration discussion drop exam face february field fieldwork first for full group half help holidays hybrid in intensive january july lab laboratory lec lecture lectorial live no non not november october of off on online optional other pass period placement practical practicum prac prerecorded public quarter real recorded recording rehearsal required research revision second self semester seminar september session simulation skills spring student studio study summer support teaching team term test the third time to trimester trip tut tutorial week weekend winter workshop year');
+  var CODES = words('aut autumn bcp class clinical cmp cnr lab lec lecture lectorial olr online placement prac practical recording sem semester seminar session spd spr spring sum summer studio term trimester tut tutorial winter wks wrk workshop');
+  var HOSTS = words('allocate allocateplus aplus app apps class classes cloud dev estudent my mytimetable mytimetablecloud portal prod publish student students sws test timetable timetables timetabling uat web www');
+  var DOMAINS = 'acu.edu.au adelaide.edu.au adelaideuni.edu.au anu.edu.au bond.edu.au canberra.edu.au cdu.edu.au cqu.edu.au csu.edu.au curtin.edu.au deakin.edu.au ecu.edu.au federation.edu.au flinders.edu.au griffith.edu.au jcu.edu.au latrobe.edu.au monash.edu monash.edu.au mq.edu.au murdoch.edu.au myvu.edu.au nd.edu.au newcastle.edu.au notredame.edu.au qut.edu.au rmit.edu.au rmit.edu.vn scu.edu.au swin.edu.au swinburne.edu.au sydney.edu.au torrens.edu.au une.edu.au unimelb.edu.au unisa.edu.au unisc.edu.au unisq.edu.au unsw.edu.au unswcollege.edu.au uow.edu.au uq.edu.au usc.edu.au usq.edu.au usyd.edu.au utas.edu.au uts.edu.au uwa.edu.au vu.edu.au westernsydney.edu.au wsu.edu.au allocate-cloud.com allocate-cloud.com.au'.split(' ');
+
+  function allWords(text, allowed) {
+    if (/^ | $| {2}/.test(text)) return false;
+    var parts = text.split(/[ _.-]+/).filter(Boolean);
+    // Each part is a listed word itself (eStudent) or listed words run together (dayOfWeek).
+    // A to Z only: some lookalike letters turn into plain ones in lower case.
+    return parts.length > 0 && parts.length <= 6 && parts.every(function(part) {
+      return /^[A-Za-z]+$/.test(part) && (allowed.has(part.toLowerCase()) ||
+        part.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(' ').every(function(p) { return allowed.has(p); }));
+    });
+  }
+
+  // A data field's name, if every word in it is on the list
+  function safeName(v) {
+    return typeof v === 'string' && v.length <= 60 && allWords(v, FIELDS) ? v : null;
+  }
+
+  // A teaching period's name or a class type: one word that isn't on the list hides all of it
+  function safeText(v) {
+    if (typeof v !== 'string' || v.length > 80 || !/^[A-Za-z0-9 ,*()/&+:_-]+$/.test(v)) return '(other)';
+    var parts = v.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    if (parts.length === 0 || parts.length > 8) return '(other)';
+    var numbers = 0, years = 0;
+    for (var i = 0; i < parts.length; i++) {
+      if (TEXTS.has(parts[i])) continue;
+      if (/^20[2-3]\d$/.test(parts[i]) && ++years === 1) continue;
+      if (/^\d{1,2}$/.test(parts[i]) && i > 0 && TEXTS.has(parts[i - 1]) && ++numbers === 1) continue;
+      return '(other)';
     }
+    return v;
+  }
 
-    var PII_KEYS = [
-      'attendanceStudent', 'student_code', 'first_name', 'last_name',
-      'email_address', 'preferred_name'
-    ];
+  function pattern(v) {
+    return String(v).slice(0, 24).replace(/\d/g, '9').replace(/[a-z]/gi, 'A').replace(/[^A9 _.|/-]/g, '?');
+  }
 
-    function stripPII(obj) {
-      if (!obj || typeof obj !== 'object') return obj;
-      if (Array.isArray(obj)) return obj.map(stripPII);
-      var clean = {};
-      for (var k in obj) {
-        if (!obj.hasOwnProperty(k)) continue;
-        if (PII_KEYS.indexOf(k) !== -1) { clean[k] = '(redacted)'; continue; }
-        clean[k] = (typeof obj[k] === 'object' && obj[k] !== null) ? stripPII(obj[k]) : obj[k];
+  // A code on the list (AUT, S1, Tut01) or a single digit, else its pattern: A for a letter, 9 for
+  // a digit. Only the first numbered part keeps its number.
+  function safeCode(v) {
+    if (typeof v !== 'string' && typeof v !== 'number') return '?';
+    if (/^\d$/.test(String(v))) return String(v);
+    var numbered = false;
+    return String(v).slice(0, 24).split(/([ _.|/-])/).map(function(part) {
+      var known = /^([A-Za-z]{2,})\d{0,2}$/.exec(part);
+      if ((known && CODES.has(known[1].toLowerCase())) || /^([STQHPWX]\d|\dH|S[12]C)$/.test(part)) {
+        if (!/\d/.test(part)) return part;
+        if (!numbered) return (numbered = true, part);
       }
-      return clean;
+      return pattern(part);
+    }).join('');
+  }
+
+  // The site's address if it is a uni's, e.g. mytimetable.uts.edu.au
+  function safeHost(v) {
+    var host = typeof v === 'string' && v.length <= 120 ? v.toLowerCase() : '';
+    var domain = DOMAINS.find(function(d) { return host === d || host.endsWith('.' + d); });
+    if (!domain) {
+      var end = /\.(edu\.au|ac\.nz|com\.au|edu|com)$/.exec(host);
+      return '(other)' + (end ? end[0] : '');
     }
+    if (host === domain) return domain;
+    return host.slice(0, -domain.length - 1).split('.').slice(-4).map(function(label) {
+      var parts = label.split('-');
+      return parts.length <= 3 && parts.every(function(p) { return HOSTS.has(p.replace(/\d{1,2}$/, '')); }) ? label : '(other)';
+    }).join('.') + '.' + domain;
+  }
 
-    var sc = data.student.student_code;
-    var e = data.student.student_enrolment;
-    var ss = new URLSearchParams(location.search).get('ss') || '';
-    var seg = location.pathname.split('/')[1] || '';
-    var root = seg && !/^(student|timetable|rest)$/.test(seg) ? '/' + seg : '';
-    var base = location.origin + root + '/rest/student/' + sc;
-
-    // 1. Capture global semesters object (lists all available semesters for this uni)
-    var globalSemesters = null;
-    if (data.semesters) {
-      try {
-        globalSemesters = {};
-        for (var semKey in data.semesters) {
-          if (!data.semesters.hasOwnProperty(semKey)) continue;
-          var sem = data.semesters[semKey];
-          globalSemesters[semKey] = {
-            semesterId: sem.semesterId || null,
-            displayOrder: sem.displayOrder || null,
-            description: sem.description || null,
-            displayMode: sem.displayMode || null
-          };
-        }
-      } catch (err) { globalSemesters = { error: err.message }; }
-    }
-
-    // 2. Collect all enrolment keys and parse structure
-    var keys = Object.keys(e);
-    var segmentsByPosition = {};
-    var subjects = [];
-    var allActivityTypes = {};
-    var semesterDescriptions = {};
-
-    // Detect key separator: check if underscore count is consistent across all keys
-    var keySeparator = '_';
-    if (keys.length > 1) {
-      var underscoreCounts = keys.map(function(k) { return (k.match(/_/g) || []).length; });
-      var dashCounts = keys.map(function(k) { return (k.match(/-/g) || []).length; });
-      var ucConsistent = underscoreCounts.every(function(c) { return c === underscoreCounts[0]; });
-      var dcConsistent = dashCounts.every(function(c) { return c === dashCounts[0]; });
-      if (dcConsistent && dashCounts[0] > 0 && (underscoreCounts[0] === 0 || !ucConsistent)) keySeparator = '-';
-    }
-
-    for (var i = 0; i < keys.length; i++) {
-      var sk = keys[i];
-      var sub = e[sk];
-      var parts = sk.split(keySeparator);
-
-      for (var p = 0; p < parts.length; p++) {
-        if (!segmentsByPosition['pos_' + p]) segmentsByPosition['pos_' + p] = [];
-        if (segmentsByPosition['pos_' + p].indexOf(parts[p]) === -1) {
-          segmentsByPosition['pos_' + p].push(parts[p]);
-        }
-      }
-
-      if (sub.semester && sub.semester_description) {
-        semesterDescriptions[sub.semester] = sub.semester_description;
-      }
-
-      var groupCodes = Object.keys(sub.groups || {});
-      var activityTypes = [];
-      for (var g = 0; g < groupCodes.length; g++) {
-        var gr = sub.groups[groupCodes[g]];
-        var desc = gr.description || 'Unknown';
-        activityTypes.push({
-          groupCode: gr.activity_group_code,
-          description: desc
-        });
-        allActivityTypes[desc] = (allActivityTypes[desc] || 0) + 1;
-      }
-
-      subjects.push({
-        enrollmentKey: sk,
-        callistaCode: sub.callista_code || null,
-        displayCode: sub.display_subject_code || null,
-        description: sub.description || null,
-        semester: sub.semester || null,
-        semesterDescription: sub.semester_description || null,
-        campus: sub.campus || null,
-        campusDescription: sub.campus_description || null,
-        groupCount: groupCodes.length,
-        activityTypes: activityTypes,
-        rawSubjectKeys: Object.keys(sub)
+  // An address as its shape, e.g. /odd-student/rest/student/(id)/scheduler/timetable?ss
+  function safeRoute(v) {
+    if (typeof v !== 'string' || v === '') return null;
+    var address = v.slice(0, 2048).replace(/^[a-z]{2,12}:\/\/[^/?#]*/i, '').split('#')[0];
+    var at = address.indexOf('?');
+    var segments = (at < 0 ? address : address.slice(0, at)).split('/');
+    var person = false;
+    var path = segments.slice(0, 14).map(function(raw) {
+      var segment = raw.split(';')[0];
+      if (segment === '') return '';
+      // The part after /student/, /user/, /name/ and the like is always hidden, whatever it says
+      var afterPerson = person;
+      person = /^(student|user|username|people|person|profile|account|member|staff|employee|name|surname|email|id|code|key|ref)s?$/i.test(segment);
+      return !afterPerson && segment.length <= 60 && (/^v\d$/.test(segment) || allWords(segment, ROUTES)) ? segment : '(id)';
+    });
+    if (segments.length > 14) path.push('(more)');
+    var names = new Set();
+    if (at >= 0) {
+      address.slice(at + 1).split('&').slice(0, 12).forEach(function(pair) {
+        var name = pair.split('=')[0];
+        if (name) names.add(name.length <= 60 && allWords(name, ROUTES) ? name : '(other)');
       });
     }
+    var out = path.join('/');
+    return (out.charAt(0) === '/' ? out : '/' + out) + (names.size > 0 ? '?' + Array.from(names).join('&') : '');
+  }
 
-    // 3. Sample API calls: activities from up to 4 subjects, sampling different group types
-    var samples = [];
-    var sampled = 0;
-    var seenGroupTypes = {};
-    for (var s = 0; s < keys.length && sampled < 4; s++) {
-      var sampleKey = keys[s];
-      var sampleSub = e[sampleKey];
-      var sampleGroups = Object.keys(sampleSub.groups || {});
-      if (sampleGroups.length === 0) continue;
+  // What kind of thing a value is, never the value
+  function kind(v) {
+    if (v === null) return 'null';
+    if (typeof v === 'number' || typeof v === 'boolean') return typeof v;
+    if (typeof v !== 'string') return 'other';
+    if (v === '') return 'empty';
+    if (v.length > 200) return 'text';
+    if (/^[01]{10,}$/.test(v)) return 'week-bits';
+    if (/^\d+$/.test(v)) return 'digits';
+    if (/^\d{1,2}:\d\d$/.test(v)) return 'time';
+    if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(v)) return 'date';
+    if (/^\d{4}-\d\d-\d\d/.test(v)) return 'date-iso';
+    if (/^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?$/i.test(v)) return 'day-name';
+    return 'text';
+  }
 
-      // Pick a group we haven't sampled yet if possible
-      var groupToSample = sampleGroups[0];
-      for (var gi = 0; gi < sampleGroups.length; gi++) {
-        var gDesc = (sampleSub.groups[sampleGroups[gi]].description || '').toLowerCase();
-        if (!seenGroupTypes[gDesc]) {
-          groupToSample = sampleGroups[gi];
-          seenGroupTypes[gDesc] = true;
-          break;
-        }
+  function merge(a, b) {
+    if (a === undefined) return b;
+    if (typeof a === 'string' && typeof b === 'string') return Array.from(new Set(a.split('|').concat(b.split('|')))).sort().join('|');
+    if (typeof a === 'string') return b;
+    if (typeof b === 'string') return a;
+    if (Array.isArray(a) && Array.isArray(b)) return [merge(a[0], b[0])];
+    if (Array.isArray(a) || Array.isArray(b)) return a;
+    var out = Object.assign({}, a);
+    Object.keys(b).forEach(function(k) { out[k] = merge(out[k], b[k]); });
+    return out;
+  }
+
+  // Field names and kinds, for at most 2000 objects, so a huge page can't hang it
+  function shapeOf(value, depth) {
+    var nodes = 2000;
+    function walk(v, d) {
+      if (v === null || typeof v !== 'object') return kind(v);
+      if (d <= 0 || --nodes < 0) return 'more';
+      if (Array.isArray(v)) {
+        var item;
+        for (var i = 0; i < v.length && i < 5; i++) item = merge(item, walk(v[i], d - 1));
+        return [item === undefined ? 'empty' : item];
       }
-
-      try {
-        var resp = await fetch(base + '/subject/' + sampleKey + '/group/' + groupToSample + '/activities/?ss=' + ss);
-        var acts = await resp.json();
-        var actKeys = Object.keys(acts);
-        samples.push({
-          subject: sampleKey,
-          group: groupToSample,
-          totalActivities: actKeys.length,
-          sampleActivity: actKeys.length > 0 ? stripPII(acts[actKeys[0]]) : null,
-          activityKeys: actKeys.length > 0 ? Object.keys(acts[actKeys[0]]) : []
-        });
-        sampled++;
-      } catch (err) {
-        samples.push({ subject: sampleKey, group: groupToSample, error: err.message });
-        sampled++;
+      var out = {}, others = 0, keys = Object.keys(v).slice(0, 300);
+      for (var k = 0; k < keys.length; k++) {
+        var name = safeName(keys[k]);
+        if (!name && ++others > 5) continue;
+        var inner;
+        // A field can refuse to be read; the rest of the page still counts
+        try { inner = v[keys[k]]; } catch (err) { inner = undefined; }
+        out[name || '(other)'] = merge(out[name || '(other)'], walk(inner, d - 1));
       }
+      return Object.keys(out).length > 0 ? out : 'no-fields';
     }
+    return walk(value, depth);
+  }
 
-    // 4. Probe for sections on first subject
-    var sectionProbe = null;
-    if (keys.length > 0) {
-      try {
-        var secResp = await fetch(base + '/subject/' + keys[0] + '/sections/?ss=' + ss);
-        var secData = await secResp.json();
-        sectionProbe = stripPII(secData);
-      } catch (secErr) {
-        sectionProbe = { error: secErr.message };
-      }
+  function safeCount(n) { return n <= 999 ? n : undefined; }
+
+  try {
+    var page = typeof data !== 'undefined' && data && typeof data === 'object' ? data : null;
+    var student = page && page.student && typeof page.student === 'object' ? page.student : null;
+    var e = student && student.student_enrolment && typeof student.student_enrolment === 'object' ? student.student_enrolment : null;
+    // Sent back to the uni's site exactly as the page has it
+    var ss = (/[?&]ss=([^&]*)/.exec(location.search) || [])[1] || '';
+
+    // 1. The shape of the addresses this page has loaded from its own site (pictures, styles and
+    // scripts left out). This reads the browser's own list and asks for nothing.
+    var routes = new Set();
+    var loaded = typeof performance !== 'undefined' && performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+    for (var r = 0; r < loaded.length && r < 2000 && routes.size < 60; r++) {
+      var address = String(loaded[r].name).slice(0, 2048);
+      if (address.indexOf(location.origin + '/') !== 0) continue;
+      if (/\.(js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf)$/i.test(address.split(/[?#;]/)[0])) continue;
+      routes.add(safeRoute(address));
     }
+    routes = Array.from(routes);
+    var scheduler = routes.some(function(a) { return /\/rest\/student\/\(id\)\/scheduler(\/|$)/.test(a); });
 
-    // 5. Grab top-level data shape (keys only, no PII)
-    var dataShape = {
-      topLevelKeys: Object.keys(data),
-      studentKeys: Object.keys(data.student),
-      hasAllocatePrefs: typeof data.student.preferences !== 'undefined',
-      hasTimetable: typeof data.student.student_timetable !== 'undefined',
-      hasEnrolmentSem: typeof data.student.student_enrolment_sem !== 'undefined'
-    };
-
-    // 6. Capture student_enrolment_sem shape if present
-    var enrolmentSemShape = null;
-    if (dataShape.hasEnrolmentSem && data.student.student_enrolment_sem) {
-      try {
-        var esKeys = Object.keys(data.student.student_enrolment_sem);
-        var firstEntry = esKeys.length > 0 ? data.student.student_enrolment_sem[esKeys[0]] : null;
-        enrolmentSemShape = {
-          keys: esKeys.slice(0, 5),
-          totalEntries: esKeys.length,
-          firstEntryShape: firstEntry ? stripPII({ sampleKeys: Object.keys(firstEntry) }) : null
-        };
-      } catch (esErr) { enrolmentSemShape = { error: esErr.message }; }
-    }
-
-    // 7. Raw subject sample (first subject, PII-stripped)
-    var rawSubjectSample = null;
-    if (keys.length > 0) {
-      try {
-        rawSubjectSample = stripPII(e[keys[0]]);
-      } catch (rErr) { rawSubjectSample = { error: rErr.message }; }
-    }
-
-    // 8. Build report
     var report = {
       _smoovDiscovery: true,
-      _version: 4,
-      university: {
-        hostname: location.hostname,
-        origin: location.origin,
-        pageTitle: document.title,
-        pageUrl: location.href.split('?')[0]
-      },
-      browser: {
-        userAgent: navigator.userAgent,
-        platform: navigator.platform
-      },
-      dataShape: dataShape,
-      enrolmentSemShape: enrolmentSemShape,
-      globalSemesters: globalSemesters,
-      semesterDescriptions: semesterDescriptions,
-      enrollment: {
-        totalSubjects: keys.length,
-        enrollmentKeys: keys,
-        keySeparator: keySeparator,
-        keySegmentPattern: keys.length > 0 ? keys[0].split(keySeparator).map(function(_, i) { return 'pos_' + i; }).join(keySeparator) : null,
-        segmentsByPosition: segmentsByPosition,
-        sampleKeyBreakdown: keys.length > 0 ? (function() {
-          var k = keys[0]; var parts = k.split(keySeparator);
-          var breakdown = {};
-          for (var i = 0; i < parts.length; i++) breakdown['pos_' + i] = parts[i];
-          breakdown._raw = k;
-          return breakdown;
-        })() : null
-      },
-      subjects: subjects,
-      activityTypeSummary: allActivityTypes,
-      apiSamples: samples,
-      sectionProbe: sectionProbe,
-      rawSubjectSample: rawSubjectSample,
+      _version: 5,
+      system: e ? 'allocate-classic' : scheduler ? 'allocate-scheduler' : 'unknown',
+      university: { hostname: safeHost(location.hostname) },
+      page: safeRoute(location.pathname + location.search),
       hasSsParam: ss !== '',
-      collectedAt: new Date().toISOString()
+      routes: routes,
+      shapes: {}
     };
+    if (page) report.shapes.page = shapeOf(page, 2);
+
+    // 2. Teaching periods the page lists: known names and codes only
+    var periods = page && page.semesters && typeof page.semesters === 'object' ? Object.keys(page.semesters).slice(0, 50) : [];
+    if (periods.length > 0) {
+      report.shapes.semester = shapeOf(page.semesters[periods[0]], 3);
+      report.globalSemesters = periods.map(function(k) { return { code: safeCode(k), name: safeText((page.semesters[k] || {}).description) }; });
+    }
+
+    if (e) {
+      // 3. Your enrolment: how its keys are built, and counts of class types
+      var keys = Object.keys(e);
+      var count = function(k, c) { return k.split(c).length - 1; };
+      var same = function(c) { return keys.every(function(k) { return count(k, c) === count(keys[0], c); }); };
+      var separator = keys.length > 0 && same('-') && count(keys[0], '-') > 0 && (count(keys[0], '_') === 0 || !same('_')) ? '-' : '_';
+      var segments = {}, periodNames = new Map(), types = {}, groupCodes = new Set();
+      keys.slice(0, 30).forEach(function(k) {
+        k.split(separator).slice(0, 12).forEach(function(part, i) {
+          var list = segments['pos_' + i] = segments['pos_' + i] || [];
+          // The first part is the subject code, so it is always a pattern
+          var code = i === 0 ? pattern(part) : safeCode(part);
+          if (list.indexOf(code) === -1) list.push(code);
+        });
+        var sub = e[k] || {};
+        if (sub.semester) periodNames.set(sub.semester, { code: safeCode(sub.semester), name: safeText(sub.semester_description) });
+        var groups = sub.groups || {};
+        Object.keys(groups).slice(0, 30).forEach(function(g) {
+          var type = safeText((groups[g] || {}).description);
+          types[type] = (types[type] || 0) + 1;
+          if (groupCodes.size < 60) groupCodes.add(safeCode((groups[g] || {}).activity_group_code || g));
+        });
+      });
+      report.semesterDescriptions = Array.from(periodNames.values());
+      report.activityTypeSummary = types;
+      report.enrollment = {
+        totalSubjects: safeCount(keys.length),
+        keySeparator: separator,
+        keySegmentPattern: Object.keys(segments).join(separator),
+        segmentsByPosition: segments,
+        groupCodes: Array.from(groupCodes)
+      };
+      if (keys.length > 0) report.shapes.subject = shapeOf(e[keys[0]], 7);
+      var bySem = student.student_enrolment_sem;
+      var semKeys = bySem && typeof bySem === 'object' ? Object.keys(bySem) : [];
+      if (semKeys.length > 0) report.shapes.enrolmentSem = shapeOf(bySem[semKeys[0]], 3);
+
+      // 4. Ask your uni's site for sample classes: up to 4 subjects, a different class type each time
+      var seg = location.pathname.split('/')[1] || '';
+      var root = seg && !/^(student|timetable|rest)$/.test(seg) ? '/' + seg : '';
+      var base = location.origin + root + '/rest/student/' + student.student_code;
+      var ask = async function(path) {
+        var resp;
+        try { resp = await fetch(base + path + '?ss=' + ss); } catch (err) { return { failed: 'network' }; }
+        if (resp.status >= 400) return { failed: 'http-' + resp.status };
+        try { return { answer: await resp.json() }; } catch (err) { return { failed: 'not-json' }; }
+      };
+      var samples = [], seenTypes = new Set();
+      // Without a student number there is no address to ask
+      var known = student.student_code !== undefined && student.student_code !== null && student.student_code !== '';
+      for (var s = 0; known && s < keys.length && samples.length < 4; s++) {
+        var subject = e[keys[s]] || {};
+        var codes = Object.keys(subject.groups || {});
+        if (codes.length === 0) continue;
+        var typeOf = function(g) { return String((subject.groups[g] || {}).description || '').toLowerCase(); };
+        var pick = codes.find(function(g) { return !seenTypes.has(typeOf(g)); }) || codes[0];
+        seenTypes.add(typeOf(pick));
+        var got = await ask('/subject/' + keys[s] + '/group/' + pick + '/activities/');
+        var sample = { type: safeText((subject.groups[pick] || {}).description), group: safeCode(pick) };
+        if (got.failed) sample.failed = got.failed;
+        else {
+          sample.totalActivities = safeCount(Object.keys(got.answer || {}).length);
+          report.shapes.activities = merge(report.shapes.activities, shapeOf(got.answer, 7));
+        }
+        samples.push(sample);
+      }
+      report.apiSamples = samples;
+
+      // 5. The sections list of the first subject
+      if (known && keys.length > 0) {
+        var sections = await ask('/subject/' + keys[0] + '/sections/');
+        if (!sections.failed) report.shapes.sections = shapeOf(sections.answer, 7);
+      }
+    }
 
     var json = JSON.stringify(report, null, 2);
-    // In case the page echoed the token back under another name (8+ characters, so a short value can't break the JSON)
-    if (ss.length >= 8) json = json.split(ss).join('');
     var copied = false;
     try { if (cp) { cp(json); copied = true; } } catch(e1){void e1;}
     if (!copied) {
@@ -286,16 +333,17 @@
       try { if (document.execCommand('copy')) { copied = true; ta.remove(); } } catch(e3){void e3;}
     }
 
-    var semList = Object.keys(semesterDescriptions);
-    var msg = copied ? 'Smoov Discovery Report copied to clipboard!\n\n' : 'Could not copy automatically. Select all the text in the box and copy it yourself.\n\n';
-    msg += 'University: ' + location.hostname + '\n';
-    msg += 'Subjects found: ' + keys.length + '\n';
-    msg += 'Semesters: ' + (semList.length > 0 ? semList.map(function(k) { return k + ' (' + semesterDescriptions[k] + ')'; }).join(', ') : 'unknown') + '\n';
-    msg += 'Activity types: ' + Object.keys(allActivityTypes).join(', ') + '\n\n';
+    var msg = copied ? 'Smoov discovery report copied to clipboard!\n\n' : 'Could not copy automatically. Select all the text in the box and copy it yourself.\n\n';
+    if (e) {
+      msg += 'Subjects found: ' + keys.length + '\n';
+      msg += 'Class types: ' + Object.keys(types).join(', ') + '\n\n';
+    } else {
+      msg += 'This page has no Allocate+ enrolment that the script can read, so the report only has the shape of the page. If this isn\'t your timetable page, open that and run the script again.\n\n';
+    }
     msg += 'Paste it into the form at getsmoov.app/contribute.';
     alert(msg);
   } catch (err) {
-    alert('Discovery script failed: ' + err.message + '\nMake sure you are on your Allocate+ timetable page (not the login page).');
+    alert('Discovery script failed: ' + err.message + '\nMake sure you are on your timetable page (not the login page).');
     console.error('Smoov discovery error:', err);
   }
 })();

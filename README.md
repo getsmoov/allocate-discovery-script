@@ -12,10 +12,11 @@ This is not the import script. To bring your classes into Smoov, use the import 
 2. Open the browser console:
    - Chrome or Edge on Windows: press `F12`, then click **Console**.
    - Chrome or Edge on Mac: press `Cmd+Option+J`.
+   - Firefox: press `Ctrl+Shift+K` on Windows or `Cmd+Option+K` on Mac.
    - Safari: enable the Develop menu in settings, then press `Cmd+Option+C`.
 3. Copy all of `discovery-script.js` and paste it into the console. Chrome may ask you to type `allow pasting` first.
 4. Press Enter.
-5. A pop-up confirms it worked and copies the report to your clipboard. If copying fails, a text box shows the report so you can copy it yourself.
+5. Keep the console open until a pop-up says the report is copied. In Firefox the report goes in a box at the top of the page instead: click OK, then copy it with `Ctrl+C` or `Cmd+C`.
 6. Paste it into the form at [getsmoov.app/contribute](https://getsmoov.app/contribute). You can read it first.
 
 ## What the report contains

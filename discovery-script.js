@@ -8,10 +8,12 @@
 // 2. Make sure you can see your enrolled subjects (the main timetable page)
 // 3. Open the browser console:
 //    - Chrome/Edge: Press F12 on Windows or Cmd+Option+J on Mac, click "Console"
+//    - Firefox: Ctrl+Shift+K on Windows or Cmd+Option+K on Mac
 //    - Safari: Enable Developer menu in Settings, then Cmd+Option+C
 // 4. Copy this ENTIRE script and paste it into the console (type "allow pasting" first if Chrome asks)
 // 5. Press Enter to run it
-// 6. A pop-up confirms it worked and copies the report to your clipboard
+// 6. Keep the console open until a pop-up says the report is copied. In Firefox the report goes in
+//    a box at the top of the page instead: click OK, then copy it with Ctrl+C / Cmd+C
 // 7. Paste (Ctrl+V / Cmd+V) into the form at getsmoov.app/contribute
 //
 // WHAT THE REPORT CONTAINS:
@@ -48,6 +50,9 @@
 (async function(){
   // The console's copy() only exists while the script starts, so keep hold of it now
   var cp = typeof copy === 'function' ? copy : null;
+  // In Firefox it stops working once the script has waited for an answer, without saying so.
+  // Only Firefox has mozInnerScreenX, which still gives it away when it goes by another name
+  var firefox = /Firefox\//.test(navigator.userAgent) || 'mozInnerScreenX' in window;
 
   // THE LISTS. Only these words are ever copied from the page.
   var words = function(list) { return new Set(list.split(' ')); };
@@ -55,8 +60,8 @@
   var ROUTES = words('absent academic act active activities activity address adjust alerts all allocate allocated allocation allocations allow allowed attendance auto availability available block blocked bookings building bundle callista campus capacity career class classes clash clashes clashing closed cluster code codes colour combo config constrained count course courses credit current data date dates day days default delivery department description detail details disabled display duration email enabled end enrolled enrollment enrollments enrolment enrolments error exam exams faculty first for free full given group groups has hidden hours id ids in index info is key keys label last level limit links list location locations locked message messages minutes mode modified multipart name notes number of offering offerings on online open optional options order ordinal part parts pattern period periods phone places preference preferences preferred prefs priority program read recorded ref room rooms seats section sections selectable selected sem semester semesters session settings show single size sort staff staffs start state status student students subject subjects sync surname teaching term text time times timetable timezone title total type types unit units unlocked url user username version visible wait waitlist week weeks workflow workflows year years zone allocateplus aplus api app apps aspx auth calendar celcat css dashboard employee estudent even files home htm html js json jsp login logout main mytimetable odd php planner portal psc psp public publish query registration rest scheduler search service services sm ss sso sws syllabus timetables timetabling view web');
   var TEXTS = words('activity and applied assessment autumn block bootcamp campus catchup class clinical clone compulsory computer computing consultation december delivery demonstration discussion drop exam face february field fieldwork first for full group half help holidays hybrid in intensive january july lab laboratory lec lecture lectorial live no non not november october of off on online optional other pass period placement practical practicum prac prerecorded public quarter real recorded recording rehearsal required research revision second self semester seminar september session simulation skills spring student studio study summer support teaching team term test the third time to trimester trip tut tutorial week weekend winter workshop year');
   var CODES = words('aut autumn bcp class clinical cmp cnr lab lec lecture lectorial olr online placement prac practical recording sem semester seminar session spd spr spring sum summer studio term trimester tut tutorial winter wks wrk workshop');
-  var HOSTS = words('allocate allocateplus aplus app apps class classes cloud dev estudent my mytimetable mytimetablecloud portal prod publish student students sws test timetable timetables timetabling uat web www');
-  var DOMAINS = 'acu.edu.au adelaide.edu.au adelaideuni.edu.au anu.edu.au bond.edu.au canberra.edu.au cdu.edu.au cqu.edu.au csu.edu.au curtin.edu.au deakin.edu.au ecu.edu.au federation.edu.au flinders.edu.au griffith.edu.au jcu.edu.au latrobe.edu.au monash.edu monash.edu.au mq.edu.au murdoch.edu.au myvu.edu.au nd.edu.au newcastle.edu.au notredame.edu.au qut.edu.au rmit.edu.au rmit.edu.vn scu.edu.au swin.edu.au swinburne.edu.au sydney.edu.au torrens.edu.au une.edu.au unimelb.edu.au unisa.edu.au unisc.edu.au unisq.edu.au unsw.edu.au unswcollege.edu.au uow.edu.au uq.edu.au usc.edu.au usq.edu.au usyd.edu.au utas.edu.au uts.edu.au uwa.edu.au vu.edu.au westernsydney.edu.au wsu.edu.au allocate-cloud.com allocate-cloud.com.au'.split(' ');
+  var HOSTS = words('allocate allocateplus aplus app apps cas class classes cloud dev estudent my mytimetable mytimetablecloud portal prd prod publish star student students sws test timetable timetables timetabling uat web www');
+  var DOMAINS = 'acu.edu.au adelaide.edu.au adelaideuni.edu.au anu.edu.au bond.edu.au canberra.edu.au cdu.edu.au cqu.edu.au csu.edu.au curtin.edu.au deakin.edu.au ecu.edu.au federation.edu.au flinders.edu.au griffith.edu.au jcu.edu.au latrobe.edu.au monash.edu monash.edu.au mq.edu.au murdoch.edu.au myvu.edu.au nd.edu.au newcastle.edu.au notredame.edu.au qut.edu.au rmit.edu.au rmit.edu.vn scu.edu.au swin.edu.au swinburne.edu.au sydney.edu.au torrens.edu.au une.edu.au unimelb.edu.au unisa.edu.au unisc.edu.au unisq.edu.au unsw.edu.au unswcollege.edu.au uow.edu.au uq.edu.au usc.edu.au usq.edu.au usyd.edu.au utas.edu.au uts.edu.au uwa.edu.au vu.edu.au westernsydney.edu.au wsu.edu.au allocate-cloud.com allocate-cloud.com.au allocate.plus'.split(' ');
 
   function allWords(text, allowed) {
     if (/^ | $| {2}/.test(text)) return false;
@@ -321,19 +326,20 @@
     }
 
     var json = JSON.stringify(report, null, 2);
-    var copied = false;
-    try { if (cp) { cp(json); copied = true; } } catch(e1){void e1;}
+    var copied = false, box = null;
+    try { if (cp && !firefox) { cp(json); copied = true; } } catch(e1){void e1;}
     if (!copied) {
-      try { await navigator.clipboard.writeText(json); copied = true; } catch(e2){void e2;}
-    }
-    if (!copied) {
-      var ta = document.createElement('textarea');
-      ta.value = json; ta.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:50%;z-index:999999;font:12px monospace';
-      document.body.appendChild(ta); ta.focus(); ta.select();
-      try { if (document.execCommand('copy')) { copied = true; ta.remove(); } } catch(e3){void e3;}
+      // No copy() that works by now in this browser's console: put the report in a box to copy by hand. A click in it selects everything again
+      var last = document.getElementById('smoov-report');
+      if (last) last.remove();
+      box = document.createElement('textarea');
+      box.id = 'smoov-report'; box.value = json; box.readOnly = true;
+      box.onclick = box.onfocus = function() { box.select(); };
+      box.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:40%;z-index:2147483647;box-sizing:border-box;margin:0;padding:12px;background:#fff;color:#000;border:3px solid #000;font:13px/1.4 monospace;opacity:1;display:block;visibility:visible';
+      document.body.appendChild(box); box.focus(); box.select();
     }
 
-    var msg = copied ? 'Smoov discovery report copied to clipboard!\n\n' : 'Could not copy automatically. Select all the text in the box and copy it yourself.\n\n';
+    var msg = copied ? 'Smoov discovery report copied to clipboard!\n\n' : 'Your discovery report is ready to copy. Click OK, then copy the text in the box at the top of the page (Ctrl+C or Cmd+C).\n\n';
     if (e) {
       msg += 'Subjects found: ' + keys.length + '\n';
       msg += 'Class types: ' + Object.keys(types).join(', ') + '\n\n';
@@ -342,6 +348,7 @@
     }
     msg += 'Paste it into the form at getsmoov.app/contribute.';
     alert(msg);
+    if (box) { box.focus(); box.select(); }
   } catch (err) {
     alert('Discovery script failed: ' + err.message + '\nMake sure you are on your timetable page (not the login page).');
     console.error('Smoov discovery error:', err);
